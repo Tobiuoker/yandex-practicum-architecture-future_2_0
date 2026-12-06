@@ -1,6 +1,10 @@
 name: Terraform
 
 on:
+  pull_request:
+    branches:
+      - main
+
   workflow_dispatch:
     inputs:
       environment:
@@ -21,7 +25,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: terraform-${{ inputs.environment }}
+  group: terraform-${{ inputs.environment || 'dev' }}
   cancel-in-progress: false
 
 env:
@@ -41,12 +45,15 @@ env:
 
 jobs:
   plan:
-    name: Plan ${{ inputs.environment }}
+    name: Plan ${{ inputs.environment || 'dev' }}
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 15
     defaults:
       run:
-        working-directory: TaskAdvanced1/envs/${{ inputs.environment }}
+        working-directory: TaskAdvanced1/envs/${{ inputs.environment || 'dev' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -69,7 +76,7 @@ jobs:
           printf '%s\n' "$SSH_PUBLIC_KEY" > "$RUNNER_TEMP/id.pub"
           echo "YC_SERVICE_ACCOUNT_KEY_FILE=$RUNNER_TEMP/yandex-key.json" >> "$GITHUB_ENV"
 
-          case "${{ inputs.environment }}" in
+          case "${{ inputs.environment || 'dev' }}" in
             dev) subnet_id="$DEV_SUBNET_ID" ;;
             stage) subnet_id="$STAGE_SUBNET_ID" ;;
             prod) subnet_id="$PROD_SUBNET_ID" ;;
@@ -87,22 +94,23 @@ jobs:
       - name: Terraform plan
         run: >-
           terraform plan
-          -var-file="${{ inputs.environment }}.tfvars"
+          -var-file="${{ inputs.environment || 'dev' }}.tfvars"
           -var="subnet_id=${TF_SUBNET_ID}"
           -var="ssh_key_path=${RUNNER_TEMP}/id.pub"
           -out="${RUNNER_TEMP}/tfplan"
 
       - name: Save plan
+        if: github.event_name == 'workflow_dispatch' && inputs.apply
         uses: actions/upload-artifact@v4
         with:
-          name: tfplan-${{ inputs.environment }}-${{ github.run_id }}
+          name: tfplan-${{ inputs.environment || 'dev' }}-${{ github.run_id }}
           path: ${{ runner.temp }}/tfplan
           retention-days: 1
           if-no-files-found: error
 
   apply:
     name: Apply ${{ inputs.environment }}
-    if: inputs.apply
+    if: github.event_name == 'workflow_dispatch' && inputs.apply
     needs: plan
     runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 15
