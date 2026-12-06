@@ -57,9 +57,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: 1.10.5
+      - name: Terraform version
+        run: terraform version
 
       - name: Prepare credentials
         shell: bash
@@ -89,7 +88,6 @@ jobs:
           terraform init -reconfigure
           -backend-config="endpoint=${MINIO_ENDPOINT}"
           -backend-config="bucket=${MINIO_BUCKET}"
-          -backend-config="use_lockfile=true"
 
       - name: Terraform plan
         run: >-
@@ -121,9 +119,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: 1.10.5
+      - name: Terraform version
+        run: terraform version
 
       - name: Prepare credentials
         shell: bash
@@ -144,7 +141,6 @@ jobs:
           terraform init -reconfigure
           -backend-config="endpoint=${MINIO_ENDPOINT}"
           -backend-config="bucket=${MINIO_BUCKET}"
-          -backend-config="use_lockfile=true"
 
       - name: Download plan
         uses: actions/download-artifact@v4
