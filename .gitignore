@@ -1,0 +1,6 @@
+**/.terraform/*
+**/.credentials/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+.env

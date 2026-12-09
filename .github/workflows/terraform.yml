@@ -1,0 +1,152 @@
+name: Terraform
+
+on:
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy
+        required: true
+        type: choice
+        options:
+          - dev
+          - stage
+          - prod
+      apply:
+        description: Apply the generated plan
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-${{ inputs.environment || 'dev' }}
+  cancel-in-progress: false
+
+env:
+  TF_IN_AUTOMATION: true
+  TF_INPUT: false
+  MINIO_ENDPOINT: ${{ vars.MINIO_ENDPOINT }}
+  MINIO_BUCKET: ${{ vars.MINIO_BUCKET }}
+  AWS_ACCESS_KEY_ID: ${{ secrets.MINIO_ACCESS_KEY }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.MINIO_SECRET_KEY }}
+  YC_CLOUD_ID: ${{ vars.YC_CLOUD_ID }}
+  YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
+  YC_SERVICE_ACCOUNT_KEY_JSON: ${{ secrets.YC_SERVICE_ACCOUNT_KEY_JSON }}
+  SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
+  DEV_SUBNET_ID: ${{ secrets.DEV_SUBNET_ID }}
+  STAGE_SUBNET_ID: ${{ secrets.STAGE_SUBNET_ID }}
+  PROD_SUBNET_ID: ${{ secrets.PROD_SUBNET_ID }}
+
+jobs:
+  plan:
+    name: Plan ${{ inputs.environment || 'dev' }}
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: Task1Advanced/envs/${{ inputs.environment || 'dev' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Terraform version
+        run: terraform version
+
+      - name: Prepare credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$MINIO_ENDPOINT"
+          test -n "$MINIO_BUCKET"
+          test -n "$AWS_ACCESS_KEY_ID"
+          test -n "$AWS_SECRET_ACCESS_KEY"
+          test -n "$YC_SERVICE_ACCOUNT_KEY_JSON"
+          test -n "$SSH_PUBLIC_KEY"
+
+          printf '%s' "$YC_SERVICE_ACCOUNT_KEY_JSON" > "$RUNNER_TEMP/yandex-key.json"
+          printf '%s\n' "$SSH_PUBLIC_KEY" > "$RUNNER_TEMP/id.pub"
+          echo "YC_SERVICE_ACCOUNT_KEY_FILE=$RUNNER_TEMP/yandex-key.json" >> "$GITHUB_ENV"
+
+          case "${{ inputs.environment || 'dev' }}" in
+            dev) subnet_id="$DEV_SUBNET_ID" ;;
+            stage) subnet_id="$STAGE_SUBNET_ID" ;;
+            prod) subnet_id="$PROD_SUBNET_ID" ;;
+          esac
+          test -n "$subnet_id"
+          echo "TF_SUBNET_ID=$subnet_id" >> "$GITHUB_ENV"
+
+      - name: Terraform init
+        run: >-
+          terraform init -reconfigure
+          -backend-config="endpoint=${MINIO_ENDPOINT}"
+          -backend-config="bucket=${MINIO_BUCKET}"
+
+      - name: Terraform plan
+        run: >-
+          terraform plan
+          -var-file="${{ inputs.environment || 'dev' }}.tfvars"
+          -var="subnet_id=${TF_SUBNET_ID}"
+          -var="ssh_key_path=${RUNNER_TEMP}/id.pub"
+          -out="${RUNNER_TEMP}/tfplan"
+
+      - name: Save plan
+        if: github.event_name == 'workflow_dispatch' && inputs.apply
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ inputs.environment || 'dev' }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/tfplan
+          retention-days: 1
+          if-no-files-found: error
+
+  apply:
+    name: Apply ${{ inputs.environment }}
+    if: github.event_name == 'workflow_dispatch' && inputs.apply
+    needs: plan
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 15
+    environment: terraform-${{ inputs.environment }}
+    defaults:
+      run:
+        working-directory: Task1Advanced/envs/${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Terraform version
+        run: terraform version
+
+      - name: Prepare credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$MINIO_ENDPOINT"
+          test -n "$MINIO_BUCKET"
+          test -n "$AWS_ACCESS_KEY_ID"
+          test -n "$AWS_SECRET_ACCESS_KEY"
+          test -n "$YC_SERVICE_ACCOUNT_KEY_JSON"
+          test -n "$SSH_PUBLIC_KEY"
+          printf '%s' "$YC_SERVICE_ACCOUNT_KEY_JSON" > "$RUNNER_TEMP/yandex-key.json"
+          printf '%s\n' "$SSH_PUBLIC_KEY" > "$RUNNER_TEMP/id.pub"
+          echo "YC_SERVICE_ACCOUNT_KEY_FILE=$RUNNER_TEMP/yandex-key.json" >> "$GITHUB_ENV"
+
+      - name: Terraform init
+        run: >-
+          terraform init -reconfigure
+          -backend-config="endpoint=${MINIO_ENDPOINT}"
+          -backend-config="bucket=${MINIO_BUCKET}"
+
+      - name: Download plan
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ inputs.environment }}-${{ github.run_id }}
+          path: ${{ runner.temp }}
+
+      # - name: Terraform apply
+      #   run: terraform apply -auto-approve "${RUNNER_TEMP}/tfplan"
