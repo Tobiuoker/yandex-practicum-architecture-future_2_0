@@ -53,7 +53,7 @@ jobs:
     timeout-minutes: 15
     defaults:
       run:
-        working-directory: TaskAdvanced1/envs/${{ inputs.environment || 'dev' }}
+        working-directory: Task1Advanced/envs/${{ inputs.environment || 'dev' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -115,7 +115,7 @@ jobs:
     environment: terraform-${{ inputs.environment }}
     defaults:
       run:
-        working-directory: TaskAdvanced1/envs/${{ inputs.environment }}
+        working-directory: Task1Advanced/envs/${{ inputs.environment }}
     steps:
       - uses: actions/checkout@v4
 
